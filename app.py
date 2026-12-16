@@ -1,0 +1,166 @@
+"""台股盤後儀表板：大盤融資維持率(估算)、CNN 恐懼與貪婪指數、三大法人買賣超"""
+import os, time, datetime as dt
+import requests, pandas as pd, streamlit as st, plotly.graph_objects as go
+
+st.set_page_config(page_title="台股盤後儀表板", layout="wide")
+BASE = os.path.dirname(os.path.abspath(__file__))
+INST_CSV, MARGIN_CSV = os.path.join(BASE, "institutional.csv"), os.path.join(BASE, "margin.csv")
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
+TW = dt.timezone(dt.timedelta(hours=8))
+
+def num(s):
+    try: return float(str(s).replace(",", ""))
+    except Exception: return None
+
+def twse(url):
+    """證交所有頻率限制，每次請求間隔 3 秒，被擋時等待重試"""
+    for _ in range(4):
+        time.sleep(5)
+        try: return requests.get(url, headers={"User-Agent": UA}, timeout=30).json()
+        except Exception: time.sleep(30)
+    raise RuntimeError("證交所暫時拒絕連線，請稍後再更新")
+
+def recent_days(n):
+    d, out = dt.datetime.now(TW).date(), []
+    while len(out) < n:
+        if d.weekday() < 5: out.append(d.strftime("%Y%m%d"))
+        d -= dt.timedelta(days=1)
+    return out
+
+def load(path):
+    return pd.read_csv(path, dtype={"date": str}) if os.path.exists(path) else pd.DataFrame()
+
+# ---------- 三大法人 ----------
+def fetch_inst(d):
+    j = twse(f"https://www.twse.com.tw/rwd/zh/fund/BFI82U?response=json&dayDate={d}&type=day")
+    if j.get("stat") != "OK": return None
+    r = {row[0]: num(row[3]) / 1e8 for row in j["data"]}
+    g = lambda k: sum(v for n, v in r.items() if n.startswith(k))
+    return {"date": d, "foreign": round(g("外資"), 2), "trust": round(g("投信"), 2),
+            "dealer": round(g("自營商"), 2), "total": round(r.get("合計", 0), 2)}
+
+# ---------- 融資維持率（估算） ----------
+def fetch_margin(d):
+    """維持率 ≈ Σ(各股融資餘額張數×1000×收盤價) ÷ 融資金額；集中市場"""
+    m = twse(f"https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN?response=json&selectType=ALL&date={d}")
+    if m.get("stat") != "OK": return None
+    total_amt = num(m["tables"][0]["data"][2][5]) * 1000
+    p = twse(f"https://www.twse.com.tw/exchangeReport/MI_INDEX?response=json&type=ALLBUT0999&date={d}")
+    px = {}
+    for t in p.get("tables", []):
+        f = t.get("fields", [])
+        if "證券代號" in f and "收盤價" in f:
+            i, c = f.index("證券代號"), f.index("收盤價")
+            px.update({r[i]: num(r[c]) for r in t["data"] if num(r[c])})
+    if not px: return None
+    mv = sum((num(r[6]) or 0) * 1000 * px[r[0]] for r in m["tables"][1]["data"] if r[0] in px)
+    return {"date": d, "est": round(mv / total_amt * 100, 2),
+            "margin_amt_100m": round(total_amt / 1e8, 1)}
+
+def update_csv(path, fetcher, days):
+    df = load(path); have = set(df["date"]) if not df.empty else set()
+    new, today = [], dt.datetime.now(TW).strftime("%Y%m%d")
+    for d in days:
+        if d in have and d != today: continue
+        try:
+            row = fetcher(d)
+            if row: new.append(row)
+        except Exception as e:
+            st.toast(f"{d} 抓取失敗：{e}")
+            break
+    if new:
+        df = pd.concat([df[~df["date"].isin([r["date"] for r in new])] if not df.empty else df,
+                        pd.DataFrame(new)]).sort_values("date")
+        df.to_csv(path, index=False)
+    elif not df.empty:
+        df = df.sort_values("date")
+    return df
+
+# ---------- CNN ----------
+@st.cache_data(ttl=1800)
+def fetch_cnn():
+    h = {"User-Agent": UA, "Accept": "application/json, text/plain, */*",
+         "Referer": "https://edition.cnn.com/", "Origin": "https://edition.cnn.com"}
+    j = requests.get("https://production.dataviz.cnn.io/index/fearandgreed/graphdata",
+                     headers=h, timeout=20)
+    j.raise_for_status(); j = j.json()
+    fg = j["fear_and_greed"]
+    hist = pd.DataFrame(j["fear_and_greed_historical"]["data"])
+    hist["date"] = pd.to_datetime(hist["x"], unit="ms")
+    return fg, hist
+
+@st.cache_data(ttl=1800)
+def refresh_twse():
+    inst = update_csv(INST_CSV, fetch_inst, recent_days(15)[::-1])
+    mar = update_csv(MARGIN_CSV, fetch_margin, recent_days(10))  # 由新到舊補抓
+    return inst, mar
+
+# ---------- 畫面 ----------
+c1, c2 = st.columns([5, 1])
+c1.title("台股盤後儀表板")
+if c2.button("立即更新"):
+    st.cache_data.clear()
+with st.spinner("抓取證交所資料中（首次約需 2 分鐘）…"):
+    inst, mar = refresh_twse()
+st.caption(f"更新時間：{dt.datetime.now(TW):%Y-%m-%d %H:%M}（台北）")
+fmt = lambda d: f"{d[:4]}/{d[4:6]}/{d[6:]}"
+
+# 融資維持率
+st.subheader("大盤融資維持率（集中市場估算）")
+if not mar.empty:
+    last = mar.iloc[-1]; prev = mar.iloc[-2] if len(mar) > 1 else last
+    a, c = st.columns(2)
+    a.metric(f"維持率估算（{fmt(last.date)}）", f"{last.est:.2f}%", f"{last.est - prev.est:+.2f}")
+    c.metric("融資餘額", f"{last.margin_amt_100m:,.0f} 億")
+    fig = go.Figure()
+    x = [fmt(d) for d in mar.date]
+    fig.add_scatter(x=x, y=mar.est, name="維持率", mode="lines+markers")
+    fig.add_hline(y=120, line_dash="dash", line_color="red", annotation_text="120% 觀察線")
+    fig.update_layout(height=300, margin=dict(t=20, b=20))
+    st.plotly_chart(fig, width="stretch")
+    st.caption("算法：各股融資餘額×收盤價 ÷ 融資金額。屬估算，與證交所或媒體公布值會有差距。")
+else:
+    st.warning("融資資料抓取失敗，請稍後按「立即更新」。")
+
+# CNN
+st.subheader("CNN 恐懼與貪婪指數")
+try:
+    fg, hist = fetch_cnn()
+    score = fg["score"]
+    l, r = st.columns([1, 2])
+    g = go.Figure(go.Indicator(mode="gauge+number", value=score,
+        title={"text": fg["rating"].title()},
+        gauge={"axis": {"range": [0, 100]}, "bar": {"color": "black"},
+               "steps": [{"range": [0, 25], "color": "#d73027"}, {"range": [25, 45], "color": "#fc8d59"},
+                         {"range": [45, 55], "color": "#ffffbf"}, {"range": [55, 75], "color": "#91cf60"},
+                         {"range": [75, 100], "color": "#1a9850"}]}))
+    g.update_layout(height=260, margin=dict(t=40, b=0))
+    l.plotly_chart(g, width="stretch")
+    l.caption(f"前一日 {fg['previous_close']:.0f}｜一週前 {fg['previous_1_week']:.0f}｜一月前 {fg['previous_1_month']:.0f}")
+    h = hist.tail(60)
+    f2 = go.Figure(go.Scatter(x=h.date, y=h.y, mode="lines"))
+    f2.add_hline(y=50, line_dash="dot")
+    f2.update_layout(height=260, margin=dict(t=20, b=0), yaxis_range=[0, 100])
+    r.plotly_chart(f2, width="stretch")
+except Exception as e:
+    st.warning(f"CNN 資料抓取失敗：{e}")
+
+# 三大法人
+st.subheader("三大法人買賣超（集中市場，億元）")
+if not inst.empty:
+    t = inst.tail(10); last = t.iloc[-1]
+    cols = st.columns(4)
+    for col, k, n in zip(cols, ["total", "foreign", "trust", "dealer"], ["合計", "外資", "投信", "自營商"]):
+        col.metric(f"{n}（{fmt(last.date)}）", f"{last[k]:+,.2f}")
+    x = [fmt(d) for d in t.date]
+    f3 = go.Figure()
+    for k, n in [("foreign", "外資"), ("trust", "投信"), ("dealer", "自營商")]:
+        f3.add_bar(x=x, y=t[k], name=n)
+    f3.add_scatter(x=x, y=t.total, name="合計", mode="lines+markers")
+    f3.update_layout(barmode="group", height=340, margin=dict(t=20, b=20))
+    st.plotly_chart(f3, width="stretch")
+    st.dataframe(t.rename(columns={"date": "日期", "foreign": "外資", "trust": "投信",
+                                   "dealer": "自營商", "total": "合計"}), hide_index=True)
+else:
+    st.warning("法人資料抓取失敗，請稍後按「立即更新」。")
