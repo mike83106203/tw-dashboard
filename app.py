@@ -1,4 +1,4 @@
-"""台股盤後儀表板：大盤融資維持率(估算)、CNN 恐懼與貪婪指數、三大法人買賣超"""
+"""台股盤後儀表板：大盤融資維持率(估算)、富台指、CNN 恐懼與貪婪指數、三大法人買賣超"""
 import os, time, datetime as dt
 import requests, pandas as pd, streamlit as st, plotly.graph_objects as go
 
@@ -34,7 +34,7 @@ def load(path):
 # ---------- 三大法人 ----------
 def fetch_inst(d):
     j = twse(f"https://www.twse.com.tw/rwd/zh/fund/BFI82U?response=json&dayDate={d}&type=day")
-    if j.get("stat") != "OK": return None
+    if j.get("stat") != "OK" or j.get("date") not in (None, d): return None
     r = {row[0]: num(row[3]) / 1e8 for row in j["data"]}
     g = lambda k: sum(v for n, v in r.items() if n.startswith(k))
     return {"date": d, "foreign": round(g("外資"), 2), "trust": round(g("投信"), 2),
@@ -44,9 +44,10 @@ def fetch_inst(d):
 def fetch_margin(d):
     """維持率 ≈ Σ(各股融資餘額張數×1000×收盤價) ÷ 融資金額；集中市場"""
     m = twse(f"https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN?response=json&selectType=ALL&date={d}")
-    if m.get("stat") != "OK": return None
+    if m.get("stat") != "OK" or m.get("date") != d: return None   # 日期不符代表證交所回錯資料
     total_amt = num(m["tables"][0]["data"][2][5]) * 1000
     p = twse(f"https://www.twse.com.tw/exchangeReport/MI_INDEX?response=json&type=ALLBUT0999&date={d}")
+    if p.get("date") not in (None, d): return None
     px = {}
     for t in p.get("tables", []):
         f = t.get("fields", [])
@@ -76,6 +77,30 @@ def update_csv(path, fetcher, days):
     elif not df.empty:
         df = df.sort_values("date")
     return df
+
+# ---------- 富台指（SGX FTSE Taiwan Index Futures） ----------
+SGX = "https://api.sgx.com/derivatives/v1.0"
+SGX_H = {"User-Agent": UA, "Origin": "https://www.sgx.com", "Referer": "https://www.sgx.com/"}
+
+@st.cache_data(ttl=300)
+def fetch_ftw():
+    """回傳近月合約的日盤、夜盤報價與近 30 日結算價"""
+    q = "order=asc&orderby=delivery-month&category=futures&t=1&showTonsContract=N"
+    get = lambda s: requests.get(f"{SGX}/contract-code/TWN?{q}&session={s}",
+                                 headers=SGX_H, timeout=20).json()["data"]
+    day = [r for r in get(0) if r.get("it") == "twnfc"]
+    if not day: raise RuntimeError("SGX 沒有回傳富台指合約")
+    near = max(day, key=lambda r: r.get("open-interest") or 0)   # 未平倉量最大者＝主力近月
+    sym = near["symbol"]
+    night = next((r for r in get(1) if r["symbol"] == sym), None)
+    h = requests.get(f"{SGX}/history/symbol/{sym}?days=1m&category=futures",
+                     headers=SGX_H, timeout=20).json()["data"]
+    hist = pd.DataFrame([{"date": r["base-date"], "settle": r["daily-settlement-price"]} for r in h])
+    if near.get("daily-settlement-price-adj"):
+        hist = pd.concat([hist, pd.DataFrame([{"date": near["base-date"],
+                          "settle": near["daily-settlement-price-adj"]}])])
+    hist = hist.dropna().drop_duplicates("date", keep="last").sort_values("date")
+    return near, night, hist
 
 # ---------- CNN ----------
 @st.cache_data(ttl=1800)
@@ -116,12 +141,37 @@ if not mar.empty:
     fig = go.Figure()
     x = [fmt(d) for d in mar.date]
     fig.add_scatter(x=x, y=mar.est, name="維持率", mode="lines+markers")
-    fig.add_hline(y=120, line_dash="dash", line_color="red", annotation_text="120% 觀察線")
+    fig.add_hline(y=130, line_dash="dash", line_color="red", annotation_text="130% 觀察線")
     fig.update_layout(height=300, margin=dict(t=20, b=20))
     st.plotly_chart(fig, width="stretch")
     st.caption("算法：各股融資餘額×收盤價 ÷ 融資金額。屬估算，與證交所或媒體公布值會有差距。")
 else:
     st.warning("融資資料抓取失敗，請稍後按「立即更新」。")
+
+# 富台指
+st.subheader("富台指（SGX 富時台灣指數期貨）")
+try:
+    near, night, fh = fetch_ftw()
+    base = near.get("daily-settlement-price-adj") or near.get("last-traded-price-adj")
+    a, b, c, d = st.columns(4)
+    a.metric(f"日盤 {near['symbol']}（{fmt(near['base-date'])}）",
+             f"{near['last-traded-price-adj']:,.2f}",
+             f"{near['change-adj']:+.2f}（{near['change-percentage']:+.2f}%）" if near.get("change-adj") is not None else None)
+    if night and night.get("last-traded-price-adj"):
+        n = night["last-traded-price-adj"]; chg = n - base
+        b.metric(f"夜盤（更新 {night['last-update-time'][5:16]}）", f"{n:,.2f}",
+                 f"{chg:+.2f}（{chg / base * 100:+.2f}%）")
+    else:
+        b.metric("夜盤", "尚無成交")
+    c.metric("日盤高 / 低", f"{near['session-traded-high-adj']:,.0f} / {near['session-traded-low-adj']:,.0f}")
+    d.metric("未平倉量", f"{near['open-interest']:,.0f} 口")
+    if not fh.empty:
+        f4 = go.Figure(go.Scatter(x=[fmt(x) for x in fh.date], y=fh.settle, mode="lines+markers", name="結算價"))
+        f4.update_layout(height=260, margin=dict(t=20, b=20))
+        st.plotly_chart(f4, width="stretch")
+    st.caption("夜盤漲跌以日盤結算價為基準。時間為新加坡時間，與台北相同。換月後走勢圖只顯示新合約的歷史。")
+except Exception as e:
+    st.warning(f"富台指資料抓取失敗：{e}")
 
 # CNN
 st.subheader("CNN 恐懼與貪婪指數")
