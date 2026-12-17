@@ -382,7 +382,7 @@ with st.container(border=True):
             ("dealer", "自營商", "#9467bd"),
         ]:
             f3.add_bar(x=x, y=t[k], name=n, marker_color=color)
-        f3.add_scatter(x=x, y=t.total, name="合計", mode="lines+markers", line=dict(color="#111111", width=2))
+        f3.add_scatter(x=x, y=t.total, name="合計", mode="lines+markers", line=dict(color="#B83E93", width=2))
         f3.add_hline(y=0, line_dash="solid", line_color="gray", line_width=1)
         f3.update_layout(barmode="group", height=340, margin=dict(t=20, b=20))
         st.plotly_chart(f3, use_container_width=True)
