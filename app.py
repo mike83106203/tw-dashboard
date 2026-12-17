@@ -1,4 +1,4 @@
-"""台股盤後儀表板：大盤融資維持率(估算)、富台指(日K+KD)、美元兌台幣(日K+KD)、黃金期貨(K線+KD)、CNN 恐懼與貪婪指數、三大法人買賣超"""
+"""台股盤後儀表板：大盤融資維持率(估算)、富台指(日K+KD)、美元兌台幣(日K+KD)、黃金期貨(日K+KD)、CNN 恐懼與貪婪指數、三大法人買賣超"""
 import os, time, datetime as dt
 import requests, pandas as pd, streamlit as st, plotly.graph_objects as go
 from plotly.subplots import make_subplots
@@ -109,10 +109,10 @@ def recent_days(n):
 def load(path):
     return pd.read_csv(path, dtype={"date": str}) if os.path.exists(path) else pd.DataFrame()
 
-# ---------- Yahoo Finance（美元兌台幣、黃金期貨 OHLC） ----------
+# ---------- Yahoo Finance（美元兌台幣、黃金期貨 日 K OHLC） ----------
 @st.cache_data(ttl=30)
 def fetch_yahoo(symbol, range_="3mo", interval="1d"):
-    """透過 Yahoo Finance Chart API 抓取報價與 OHLC K 線資料"""
+    """透過 Yahoo Finance Chart API 抓取報價與日 K OHLC 資料"""
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range={range_}&interval={interval}"
     r = requests.get(url, headers={"User-Agent": UA}, timeout=15)
     r.raise_for_status()
@@ -127,10 +127,8 @@ def fetch_yahoo(symbol, range_="3mo", interval="1d"):
         "low": q.get("low", []),
         "close": q.get("close", []),
     }).dropna(subset=["time", "open", "high", "low", "close"])
-    df["time"] = df["time"].dt.tz_convert(TW).dt.tz_localize(None)
-    if interval == "1d":
-        df["time"] = df["time"].dt.strftime("%Y-%m-%d")
-        df = df.drop_duplicates(subset=["time"], keep="last").sort_values("time").reset_index(drop=True)
+    df["time"] = df["time"].dt.tz_convert(TW).dt.tz_localize(None).dt.strftime("%Y-%m-%d")
+    df = df.drop_duplicates(subset=["time"], keep="last").sort_values("time").reset_index(drop=True)
     return meta, add_kd(df)
 
 # ---------- 三大法人 ----------
@@ -324,21 +322,23 @@ with st.container(border=True):
     except Exception as e:
         st.warning(f"美元兌台幣抓取失敗：{e}")
 
-# 4. 黃金期貨即時走勢（K 線 + KD 指標）
+# 4. 黃金期貨（日 K 圖 + KD 指標）
 with st.container(border=True):
-    st.subheader("黃金期貨即時走勢（COMEX GC=F｜5分K + KD）")
+    st.subheader("黃金期貨走勢（COMEX GC=F｜日 K + KD）")
     try:
-        m_au, df_au = fetch_yahoo("GC=F", range_="1d", interval="5m")
+        m_au, df_au = fetch_yahoo("GC=F", range_="3mo", interval="1d")
         px = m_au.get("regularMarketPrice") or df_au["close"].iloc[-1]
-        prev_c = m_au.get("chartPreviousClose") or m_au.get("previousClose") or px
+        prev_c = df_au["close"].iloc[-2] if len(df_au) > 1 else (m_au.get("previousClose") or px)
         chg = px - prev_c
         m1, m2 = st.columns(2)
         m1.metric("最新價格（USD/oz）", f"{px:,.2f}", f"{chg:+.2f}（{chg / prev_c * 100:+.2f}%）")
         if m_au.get("regularMarketDayHigh") and m_au.get("regularMarketDayLow"):
             m2.metric("當日高 / 低", f"{m_au['regularMarketDayHigh']:,.1f} / {m_au['regularMarketDayLow']:,.1f}")
-        f_au = make_k_kd_fig(df_au["time"], df_au, "黃金期貨 5分K", prev_close=prev_c, height=420)
+        f_au = make_k_kd_fig(df_au["time"], df_au, "黃金期貨日K", height=420)
+        f_au.update_xaxes(type="category", row=1, col=1)
+        f_au.update_xaxes(type="category", row=2, col=1)
         st.plotly_chart(f_au, use_container_width=True)
-        st.caption(f"最新 KD(9,3,3)：K = {df_au['K'].iloc[-1]:.2f}｜D = {df_au['D'].iloc[-1]:.2f}｜資料來源：Yahoo Finance（GC=F，當日 5 分 K，每 30 秒自動更新）。")
+        st.caption(f"最新 KD(9,3,3)：K = {df_au['K'].iloc[-1]:.2f}｜D = {df_au['D'].iloc[-1]:.2f}｜資料來源：Yahoo Finance（GC=F，近 3 個月日 K，每 30 秒自動更新）。")
     except Exception as e:
         st.warning(f"黃金期貨抓取失敗：{e}")
 
@@ -382,7 +382,7 @@ with st.container(border=True):
             ("dealer", "自營商", "#9467bd"),
         ]:
             f3.add_bar(x=x, y=t[k], name=n, marker_color=color)
-        f3.add_scatter(x=x, y=t.total, name="合計", mode="lines+markers", line=dict(color="#B83E93", width=2))
+        f3.add_scatter(x=x, y=t.total, name="合計", mode="lines+markers", line=dict(color="#111111", width=2))
         f3.add_hline(y=0, line_dash="solid", line_color="gray", line_width=1)
         f3.update_layout(barmode="group", height=340, margin=dict(t=20, b=20))
         st.plotly_chart(f3, use_container_width=True)
