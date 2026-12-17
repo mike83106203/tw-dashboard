@@ -146,128 +146,134 @@ with st.spinner("抓取證交所資料中（首次約需 2 分鐘）…"):
 st.caption(f"更新時間：{dt.datetime.now(TW):%Y-%m-%d %H:%M}（台北）")
 fmt = lambda d: f"{d[:4]}/{d[4:6]}/{d[6:]}"
 
-# 融資維持率
-st.subheader("大盤融資維持率（集中市場估算）")
-if not mar.empty:
-    last = mar.iloc[-1]; prev = mar.iloc[-2] if len(mar) > 1 else last
-    a, c = st.columns(2)
-    a.metric(f"維持率估算（{fmt(last.date)}）", f"{last.est:.2f}%", f"{last.est - prev.est:+.2f}")
-    c.metric("融資餘額", f"{last.margin_amt_100m:,.0f} 億")
-    fig = go.Figure()
-    x = [fmt(d) for d in mar.date]
-    fig.add_scatter(x=x, y=mar.est, name="維持率", mode="lines+markers")
-    fig.add_hline(y=120, line_dash="dash", line_color="red", annotation_text="120% 觀察線")
-    fig.update_layout(height=300, margin=dict(t=20, b=20))
-    st.plotly_chart(fig, width="stretch")
-    st.caption("算法：各股融資餘額×收盤價 ÷ 融資金額。屬估算，與證交所或媒體公布值會有差距。")
-else:
-    st.warning("融資資料抓取失敗，請稍後按「立即更新」。")
-
-# 富台指
-st.subheader("富台指（SGX 富時台灣指數期貨）")
-try:
-    near, night, fh = fetch_ftw()
-    base = near.get("daily-settlement-price-adj") or near.get("last-traded-price-adj")
-    a, b, c, d = st.columns(4)
-    a.metric(f"日盤 {near['symbol']}（{fmt(near['base-date'])}）",
-             f"{near['last-traded-price-adj']:,.2f}",
-             f"{near['change-adj']:+.2f}（{near['change-percentage']:+.2f}%）" if near.get("change-adj") is not None else None)
-    if night and night.get("last-traded-price-adj"):
-        n = night["last-traded-price-adj"]; chg = n - base
-        b.metric(f"夜盤（更新 {night['last-update-time'][5:16]}）", f"{n:,.2f}",
-                 f"{chg:+.2f}（{chg / base * 100:+.2f}%）")
+# 1. 融資維持率
+with st.container(border=True):
+    st.subheader("大盤融資維持率（集中市場估算）")
+    if not mar.empty:
+        last = mar.iloc[-1]; prev = mar.iloc[-2] if len(mar) > 1 else last
+        a, c = st.columns(2)
+        a.metric(f"維持率估算（{fmt(last.date)}）", f"{last.est:.2f}%", f"{last.est - prev.est:+.2f}")
+        c.metric("融資餘額", f"{last.margin_amt_100m:,.0f} 億")
+        fig = go.Figure()
+        x = [fmt(d) for d in mar.date]
+        fig.add_scatter(x=x, y=mar.est, name="維持率", mode="lines+markers")
+        fig.add_hline(y=120, line_dash="dash", line_color="red", annotation_text="120% 觀察線")
+        fig.update_layout(height=300, margin=dict(t=20, b=20))
+        st.plotly_chart(fig, use_container_width=True)
+        st.caption("算法：各股融資餘額×收盤價 ÷ 融資金額。屬估算，與證交所或媒體公布值會有差距。")
     else:
-        b.metric("夜盤", "尚無成交")
-    c.metric("日盤高 / 低", f"{near['session-traded-high-adj']:,.0f} / {near['session-traded-low-adj']:,.0f}")
-    d.metric("未平倉量", f"{near['open-interest']:,.0f} 口")
-    if not fh.empty:
-        f4 = go.Figure(go.Scatter(x=[fmt(x) for x in fh.date], y=fh.settle, mode="lines+markers", name="結算價"))
-        f4.update_layout(height=260, margin=dict(t=20, b=20))
-        st.plotly_chart(f4, width="stretch")
-    st.caption("夜盤漲跌以日盤結算價為基準。時間為新加坡時間，與台北相同。換月後走勢圖只顯示新合約的歷史。")
-except Exception as e:
-    st.warning(f"富台指資料抓取失敗：{e}")
+        st.warning("融資資料抓取失敗，請稍後按「立即更新」。")
 
-# 美元兌台幣 ＆ 黃金期貨（並排顯示）
+# 2. 富台指
+with st.container(border=True):
+    st.subheader("富台指（SGX 富時台灣指數期貨）")
+    try:
+        near, night, fh = fetch_ftw()
+        base = near.get("daily-settlement-price-adj") or near.get("last-traded-price-adj")
+        a, b, c, d = st.columns(4)
+        a.metric(f"日盤 {near['symbol']}（{fmt(near['base-date'])}）",
+                 f"{near['last-traded-price-adj']:,.2f}",
+                 f"{near['change-adj']:+.2f}（{near['change-percentage']:+.2f}%）" if near.get("change-adj") is not None else None)
+        if night and night.get("last-traded-price-adj"):
+            n = night["last-traded-price-adj"]; chg = n - base
+            b.metric(f"夜盤（更新 {night['last-update-time'][5:16]}）", f"{n:,.2f}",
+                     f"{chg:+.2f}（{chg / base * 100:+.2f}%）")
+        else:
+            b.metric("夜盤", "尚無成交")
+        c.metric("日盤高 / 低", f"{near['session-traded-high-adj']:,.0f} / {near['session-traded-low-adj']:,.0f}")
+        d.metric("未平倉量", f"{near['open-interest']:,.0f} 口")
+        if not fh.empty:
+            f4 = go.Figure(go.Scatter(x=[fmt(x) for x in fh.date], y=fh.settle, mode="lines+markers", name="結算價"))
+            f4.update_layout(height=260, margin=dict(t=20, b=20))
+            st.plotly_chart(f4, use_container_width=True)
+        st.caption("夜盤漲跌以日盤結算價為基準。時間為新加坡時間，與台北相同。換月後走勢圖只顯示新合約的歷史。")
+    except Exception as e:
+        st.warning(f"富台指資料抓取失敗：{e}")
+
+# 3. 美元兌台幣 ＆ 4. 黃金期貨（並排顯示，各自有獨立外框）
 fx_col, gold_col = st.columns(2)
 
 with fx_col:
-    st.subheader("美元兌台幣（USD/TWD）")
-    try:
-        m_fx, df_fx = fetch_yahoo("TWD=X", range_="5d", interval="15m")
-        px = m_fx.get("regularMarketPrice") or df_fx["price"].iloc[-1]
-        prev_c = m_fx.get("chartPreviousClose") or m_fx.get("previousClose") or px
-        chg = px - prev_c
-        m1, m2 = st.columns(2)
-        m1.metric("最新報價", f"{px:.3f}", f"{chg:+.3f}（{chg / prev_c * 100:+.2f}%）")
-        if m_fx.get("regularMarketDayHigh") and m_fx.get("regularMarketDayLow"):
-            m2.metric("當日高 / 低", f"{m_fx['regularMarketDayHigh']:.3f} / {m_fx['regularMarketDayLow']:.3f}")
-        f_fx = go.Figure(go.Scatter(x=df_fx["time"], y=df_fx["price"], mode="lines", name="USD/TWD",
-                                    line=dict(color="#1f77b4")))
-        f_fx.update_layout(height=260, margin=dict(t=20, b=20))
-        st.plotly_chart(f_fx, width="stretch")
-        st.caption("資料來源：Yahoo Finance（TWD=X，近 5 日每 15 分鐘走勢，每 2 分鐘快取更新）。")
-    except Exception as e:
-        st.warning(f"美元兌台幣抓取失敗：{e}")
+    with st.container(border=True):
+        st.subheader("美元兌台幣（USD/TWD）")
+        try:
+            m_fx, df_fx = fetch_yahoo("TWD=X", range_="5d", interval="15m")
+            px = m_fx.get("regularMarketPrice") or df_fx["price"].iloc[-1]
+            prev_c = m_fx.get("chartPreviousClose") or m_fx.get("previousClose") or px
+            chg = px - prev_c
+            m1, m2 = st.columns(2)
+            m1.metric("最新報價", f"{px:.3f}", f"{chg:+.3f}（{chg / prev_c * 100:+.2f}%）")
+            if m_fx.get("regularMarketDayHigh") and m_fx.get("regularMarketDayLow"):
+                m2.metric("當日高 / 低", f"{m_fx['regularMarketDayHigh']:.3f} / {m_fx['regularMarketDayLow']:.3f}")
+            f_fx = go.Figure(go.Scatter(x=df_fx["time"], y=df_fx["price"], mode="lines", name="USD/TWD",
+                                        line=dict(color="#1f77b4")))
+            f_fx.update_layout(height=260, margin=dict(t=20, b=20))
+            st.plotly_chart(f_fx, use_container_width=True)
+            st.caption("資料來源：Yahoo Finance（TWD=X，近 5 日每 15 分鐘走勢，每 2 分鐘快取更新）。")
+        except Exception as e:
+            st.warning(f"美元兌台幣抓取失敗：{e}")
 
 with gold_col:
-    st.subheader("黃金期貨即時走勢（COMEX GC=F）")
+    with st.container(border=True):
+        st.subheader("黃金期貨即時走勢（COMEX GC=F）")
+        try:
+            m_au, df_au = fetch_yahoo("GC=F", range_="1d", interval="5m")
+            px = m_au.get("regularMarketPrice") or df_au["price"].iloc[-1]
+            prev_c = m_au.get("chartPreviousClose") or m_au.get("previousClose") or px
+            chg = px - prev_c
+            m1, m2 = st.columns(2)
+            m1.metric("最新價格（USD/oz）", f"{px:,.2f}", f"{chg:+.2f}（{chg / prev_c * 100:+.2f}%）")
+            if m_au.get("regularMarketDayHigh") and m_au.get("regularMarketDayLow"):
+                m2.metric("當日高 / 低", f"{m_au['regularMarketDayHigh']:,.1f} / {m_au['regularMarketDayLow']:,.1f}")
+            f_au = go.Figure(go.Scatter(x=df_au["time"], y=df_au["price"], mode="lines", name="黃金期貨",
+                                        line=dict(color="#d4af37", width=2)))
+            f_au.add_hline(y=prev_c, line_dash="dot", line_color="gray", annotation_text=f"昨收 {prev_c:,.1f}")
+            f_au.update_layout(height=260, margin=dict(t=20, b=20))
+            st.plotly_chart(f_au, use_container_width=True)
+            st.caption("資料來源：Yahoo Finance（GC=F，當日每 5 分鐘走勢，每 2 分鐘快取更新）。")
+        except Exception as e:
+            st.warning(f"黃金期貨抓取失敗：{e}")
+
+# 5. CNN 恐懼與貪婪指數
+with st.container(border=True):
+    st.subheader("CNN 恐懼與貪婪指數")
     try:
-        m_au, df_au = fetch_yahoo("GC=F", range_="1d", interval="5m")
-        px = m_au.get("regularMarketPrice") or df_au["price"].iloc[-1]
-        prev_c = m_au.get("chartPreviousClose") or m_au.get("previousClose") or px
-        chg = px - prev_c
-        m1, m2 = st.columns(2)
-        m1.metric("最新價格（USD/oz）", f"{px:,.2f}", f"{chg:+.2f}（{chg / prev_c * 100:+.2f}%）")
-        if m_au.get("regularMarketDayHigh") and m_au.get("regularMarketDayLow"):
-            m2.metric("當日高 / 低", f"{m_au['regularMarketDayHigh']:,.1f} / {m_au['regularMarketDayLow']:,.1f}")
-        f_au = go.Figure(go.Scatter(x=df_au["time"], y=df_au["price"], mode="lines", name="黃金期貨",
-                                    line=dict(color="#d4af37", width=2)))
-        f_au.add_hline(y=prev_c, line_dash="dot", line_color="gray", annotation_text=f"昨收 {prev_c:,.1f}")
-        f_au.update_layout(height=260, margin=dict(t=20, b=20))
-        st.plotly_chart(f_au, width="stretch")
-        st.caption("資料來源：Yahoo Finance（GC=F，當日每 5 分鐘走勢，每 2 分鐘快取更新）。")
+        fg, hist = fetch_cnn()
+        score = fg["score"]
+        l, r = st.columns([1, 2])
+        g = go.Figure(go.Indicator(mode="gauge+number", value=score,
+            title={"text": fg["rating"].title()},
+            gauge={"axis": {"range": [0, 100]}, "bar": {"color": "black"},
+                   "steps": [{"range": [0, 25], "color": "#d73027"}, {"range": [25, 45], "color": "#fc8d59"},
+                             {"range": [45, 55], "color": "#ffffbf"}, {"range": [55, 75], "color": "#91cf60"},
+                             {"range": [75, 100], "color": "#1a9850"}]}))
+        g.update_layout(height=260, margin=dict(t=40, b=0))
+        l.plotly_chart(g, use_container_width=True)
+        l.caption(f"前一日 {fg['previous_close']:.0f}｜一週前 {fg['previous_1_week']:.0f}｜一月前 {fg['previous_1_month']:.0f}")
+        h = hist.tail(60)
+        f2 = go.Figure(go.Scatter(x=h.date, y=h.y, mode="lines"))
+        f2.add_hline(y=50, line_dash="dot")
+        f2.update_layout(height=260, margin=dict(t=20, b=0), yaxis_range=[0, 100])
+        r.plotly_chart(f2, use_container_width=True)
     except Exception as e:
-        st.warning(f"黃金期貨抓取失敗：{e}")
+        st.warning(f"CNN 資料抓取失敗：{e}")
 
-# CNN
-st.subheader("CNN 恐懼與貪婪指數")
-try:
-    fg, hist = fetch_cnn()
-    score = fg["score"]
-    l, r = st.columns([1, 2])
-    g = go.Figure(go.Indicator(mode="gauge+number", value=score,
-        title={"text": fg["rating"].title()},
-        gauge={"axis": {"range": [0, 100]}, "bar": {"color": "black"},
-               "steps": [{"range": [0, 25], "color": "#d73027"}, {"range": [25, 45], "color": "#fc8d59"},
-                         {"range": [45, 55], "color": "#ffffbf"}, {"range": [55, 75], "color": "#91cf60"},
-                         {"range": [75, 100], "color": "#1a9850"}]}))
-    g.update_layout(height=260, margin=dict(t=40, b=0))
-    l.plotly_chart(g, width="stretch")
-    l.caption(f"前一日 {fg['previous_close']:.0f}｜一週前 {fg['previous_1_week']:.0f}｜一月前 {fg['previous_1_month']:.0f}")
-    h = hist.tail(60)
-    f2 = go.Figure(go.Scatter(x=h.date, y=h.y, mode="lines"))
-    f2.add_hline(y=50, line_dash="dot")
-    f2.update_layout(height=260, margin=dict(t=20, b=0), yaxis_range=[0, 100])
-    r.plotly_chart(f2, width="stretch")
-except Exception as e:
-    st.warning(f"CNN 資料抓取失敗：{e}")
-
-# 三大法人
-st.subheader("三大法人買賣超（集中市場，億元）")
-if not inst.empty:
-    t = inst.tail(10); last = t.iloc[-1]
-    cols = st.columns(4)
-    for col, k, n in zip(cols, ["total", "foreign", "trust", "dealer"], ["合計", "外資", "投信", "自營商"]):
-        col.metric(f"{n}（{fmt(last.date)}）", f"{last[k]:+,.2f}")
-    x = [fmt(d) for d in t.date]
-    f3 = go.Figure()
-    for k, n in [("foreign", "外資"), ("trust", "投信"), ("dealer", "自營商")]:
-        f3.add_bar(x=x, y=t[k], name=n)
-    f3.add_scatter(x=x, y=t.total, name="合計", mode="lines+markers")
-    f3.update_layout(barmode="group", height=340, margin=dict(t=20, b=20))
-    st.plotly_chart(f3, width="stretch")
-    st.dataframe(t.rename(columns={"date": "日期", "foreign": "外資", "trust": "投信",
-                                   "dealer": "自營商", "total": "合計"}), hide_index=True)
-else:
-    st.warning("法人資料抓取失敗，請稍後按「立即更新」。")
+# 6. 三大法人買賣超
+with st.container(border=True):
+    st.subheader("三大法人買賣超（集中市場，億元）")
+    if not inst.empty:
+        t = inst.tail(10); last = t.iloc[-1]
+        cols = st.columns(4)
+        for col, k, n in zip(cols, ["total", "foreign", "trust", "dealer"], ["合計", "外資", "投信", "自營商"]):
+            col.metric(f"{n}（{fmt(last.date)}）", f"{last[k]:+,.2f}")
+        x = [fmt(d) for d in t.date]
+        f3 = go.Figure()
+        for k, n in [("foreign", "外資"), ("trust", "投信"), ("dealer", "自營商")]:
+            f3.add_bar(x=x, y=t[k], name=n)
+        f3.add_scatter(x=x, y=t.total, name="合計", mode="lines+markers")
+        f3.update_layout(barmode="group", height=340, margin=dict(t=20, b=20))
+        st.plotly_chart(f3, use_container_width=True)
+        st.dataframe(t.rename(columns={"date": "日期", "foreign": "外資", "trust": "投信",
+                                       "dealer": "自營商", "total": "合計"}), hide_index=True)
+    else:
+        st.warning("法人資料抓取失敗，請稍後按「立即更新」。")
