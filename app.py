@@ -366,9 +366,9 @@ with st.container(border=True):
     except Exception as e:
         st.warning(f"CNN 資料抓取失敗：{e}")
 
-# 6. 三大法人買賣超（紅買綠賣）
+# 6. 三大法人買賣超（柱狀圖依身分分色，表格數字買紅賣綠）
 with st.container(border=True):
-    st.subheader("三大法人買賣超（集中市場，億元｜紅買綠賣）")
+    st.subheader("三大法人買賣超（集中市場，億元）")
     if not inst.empty:
         t = inst.tail(10); last = t.iloc[-1]
         cols = st.columns(4)
@@ -376,15 +376,31 @@ with st.container(border=True):
             col.metric(f"{n}（{fmt(last.date)}）", f"{last[k]:+,.2f}")
         x = [fmt(d) for d in t.date]
         f3 = go.Figure()
-        for k, n in [("foreign", "外資"), ("trust", "投信"), ("dealer", "自營商")]:
-            bar_colors = [RED if v >= 0 else GREEN for v in t[k]]
-            f3.add_bar(x=x, y=t[k], name=n, marker_color=bar_colors)
+        for k, n, color in [
+            ("foreign", "外資", "#1f77b4"),
+            ("trust", "投信", "#ff7f0e"),
+            ("dealer", "自營商", "#9467bd"),
+        ]:
+            f3.add_bar(x=x, y=t[k], name=n, marker_color=color)
         f3.add_scatter(x=x, y=t.total, name="合計", mode="lines+markers", line=dict(color="#111111", width=2))
         f3.add_hline(y=0, line_dash="solid", line_color="gray", line_width=1)
         f3.update_layout(barmode="group", height=340, margin=dict(t=20, b=20))
         st.plotly_chart(f3, use_container_width=True)
-        st.dataframe(t.rename(columns={"date": "日期", "foreign": "外資", "trust": "投信",
-                                       "dealer": "自營商", "total": "合計"}), hide_index=True)
+
+        disp = t.rename(columns={"date": "日期", "foreign": "外資", "trust": "投信",
+                                 "dealer": "自營商", "total": "合計"}).copy()
+        disp["日期"] = disp["日期"].apply(fmt)
+        num_cols = ["外資", "投信", "自營商", "合計"]
+
+        def color_buy_sell(val):
+            if val > 0:
+                return f"color: {RED}; font-weight: 600;"
+            elif val < 0:
+                return f"color: {GREEN}; font-weight: 600;"
+            return ""
+
+        styled_df = disp.style.map(color_buy_sell, subset=num_cols).format("{:+,.2f}", subset=num_cols)
+        st.dataframe(styled_df, hide_index=True, use_container_width=True)
     else:
         st.warning("法人資料抓取失敗，請稍後按「立即更新」。")
 
