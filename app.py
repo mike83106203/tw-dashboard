@@ -309,8 +309,8 @@ with gold_col:
         except Exception as e:
             st.warning(f"黃金期貨抓取失敗：{e}")
 
-# 每 10 秒整頁自動重新整理
+# 每 30 秒整頁自動重新整理
 if auto_refresh:
-    time.sleep(10)
+    time.sleep(30)
     st.rerun()
     st.rerun()
