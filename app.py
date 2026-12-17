@@ -45,7 +45,7 @@ def load(path):
     return pd.read_csv(path, dtype={"date": str}) if os.path.exists(path) else pd.DataFrame()
 
 # ---------- Yahoo Finance（美元兌台幣、黃金期貨） ----------
-@st.cache_data(ttl=10)
+@st.cache_data(ttl=30)
 def fetch_yahoo(symbol, range_="5d", interval="15m"):
     """透過 Yahoo Finance Chart API 抓取報價與盤中走勢"""
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range={range_}&interval={interval}"
@@ -137,7 +137,7 @@ def fetch_ftw():
     return near, night, hist
 
 # ---------- CNN ----------
-@st.cache_data(ttl=10)
+@st.cache_data(ttl=30)
 def fetch_cnn():
     h = {"User-Agent": UA, "Accept": "application/json, text/plain, */*",
          "Referer": "https://edition.cnn.com/", "Origin": "https://edition.cnn.com"}
@@ -158,14 +158,14 @@ def refresh_twse():
 # ---------- 畫面 ----------
 c1, c2, c3 = st.columns([4, 1.5, 1])
 c1.title("台股盤後儀表板")
-auto_refresh = c2.toggle("每 10 秒自動更新", value=True)
+auto_refresh = c2.toggle("每 30 秒自動更新", value=True)
 if c3.button("立即更新"):
     st.cache_data.clear()
 
 with st.spinner("抓取證交所資料中（首次約需 2 分鐘）…"):
     inst, mar = refresh_twse()
 
-st.caption(f"更新時間：{dt.datetime.now(TW):%Y-%m-%d %H:%M:%S}（台北）｜每 10 秒自動重新整理：{'開啟' if auto_refresh else '關閉'}")
+st.caption(f"更新時間：{dt.datetime.now(TW):%Y-%m-%d %H:%M:%S}（台北）｜每 30 秒自動重新整理：{'開啟' if auto_refresh else '關閉'}")
 fmt = lambda d: f"{d[:4]}/{d[4:6]}/{d[6:]}"
 
 # ===== 2x2 排版區：融資維持率、富台指、CNN 恐懼與貪婪指數、三大法人買賣超 =====
@@ -284,7 +284,7 @@ with fx_col:
                                         line=dict(color="#1f77b4")))
             f_fx.update_layout(height=260, margin=dict(t=20, b=20))
             st.plotly_chart(f_fx, use_container_width=True)
-            st.caption("資料來源：Yahoo Finance（TWD=X，近 5 日每 15 分鐘走勢，每 10 秒自動更新）。")
+            st.caption("資料來源：Yahoo Finance（TWD=X，近 5 日每 15 分鐘走勢，每 30 秒自動更新）。")
         except Exception as e:
             st.warning(f"美元兌台幣抓取失敗：{e}")
 
@@ -305,12 +305,11 @@ with gold_col:
             f_au.add_hline(y=prev_c, line_dash="dot", line_color="gray", annotation_text=f"昨收 {prev_c:,.1f}")
             f_au.update_layout(height=260, margin=dict(t=20, b=20))
             st.plotly_chart(f_au, use_container_width=True)
-            st.caption("資料來源：Yahoo Finance（GC=F，當日每 5 分鐘走勢，每 10 秒自動更新）。")
+            st.caption("資料來源：Yahoo Finance（GC=F，當日每 5 分鐘走勢，每 30 秒自動更新）。")
         except Exception as e:
             st.warning(f"黃金期貨抓取失敗：{e}")
 
 # 每 30 秒整頁自動重新整理
 if auto_refresh:
     time.sleep(30)
-    st.rerun()
     st.rerun()
