@@ -141,7 +141,7 @@ if not mar.empty:
     fig = go.Figure()
     x = [fmt(d) for d in mar.date]
     fig.add_scatter(x=x, y=mar.est, name="維持率", mode="lines+markers")
-    fig.add_hline(y=130, line_dash="dash", line_color="red", annotation_text="130% 觀察線")
+    fig.add_hline(y=120, line_dash="dash", line_color="red", annotation_text="120% 觀察線")
     fig.update_layout(height=300, margin=dict(t=20, b=20))
     st.plotly_chart(fig, width="stretch")
     st.caption("算法：各股融資餘額×收盤價 ÷ 融資金額。屬估算，與證交所或媒體公布值會有差距。")
