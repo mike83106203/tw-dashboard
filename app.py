@@ -110,9 +110,9 @@ def update_csv(path, fetcher, days):
 SGX = "https://api.sgx.com/derivatives/v1.0"
 SGX_H = {"User-Agent": UA, "Origin": "https://www.sgx.com", "Referer": "https://www.sgx.com/"}
 
-@st.cache_data(ttl=10)
+@st.cache_data(ttl=300)
 def fetch_ftw():
-    """回傳近月合約的日盤、夜盤報價與近 30 日結算價"""
+    """回傳近月合約的日盤、夜盤報價與近 30 日結算價（統一日期格式並去重）"""
     q = "order=asc&orderby=delivery-month&category=futures&t=1&showTonsContract=N"
     get = lambda s: requests.get(f"{SGX}/contract-code/TWN?{q}&session={s}",
                                  headers=SGX_H, timeout=20).json()["data"]
@@ -121,13 +121,19 @@ def fetch_ftw():
     near = max(day, key=lambda r: r.get("open-interest") or 0)
     sym = near["symbol"]
     night = next((r for r in get(1) if r["symbol"] == sym), None)
+
+    def norm_date(d):
+        s = str(d).replace("-", "").strip()[:8]
+        return f"{s[:4]}-{s[4:6]}-{s[6:8]}" if len(s) == 8 else str(d)
+
     h = requests.get(f"{SGX}/history/symbol/{sym}?days=1m&category=futures",
                      headers=SGX_H, timeout=20).json()["data"]
-    hist = pd.DataFrame([{"date": r["base-date"], "settle": r["daily-settlement-price"]} for r in h])
-    if near.get("daily-settlement-price-adj"):
-        hist = pd.concat([hist, pd.DataFrame([{"date": near["base-date"],
-                          "settle": near["daily-settlement-price-adj"]}])])
-    hist = hist.dropna().drop_duplicates("date", keep="last").sort_values("date")
+    rows = [{"date": norm_date(r.get("base-date")), "settle": num(r.get("daily-settlement-price"))} for r in h]
+    if near.get("daily-settlement-price-adj") is not None and near.get("base-date"):
+        rows.append({"date": norm_date(near["base-date"]), "settle": num(near["daily-settlement-price-adj"])})
+
+    hist = pd.DataFrame(rows).dropna(subset=["date", "settle"])
+    hist = hist.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
     return near, night, hist
 
 # ---------- CNN ----------
@@ -192,7 +198,7 @@ with row1_right:
             near, night, fh = fetch_ftw()
             base = near.get("daily-settlement-price-adj") or near.get("last-traded-price-adj")
             a, b, c, d = st.columns(4)
-            a.metric(f"日盤 {near['symbol']}（{fmt(near['base-date'])}）",
+            a.metric(f"日盤 {near['symbol']}（{fmt(str(near['base-date']).replace('-', ''))}）",
                      f"{near['last-traded-price-adj']:,.2f}",
                      f"{near['change-adj']:+.2f}（{near['change-percentage']:+.2f}%）" if near.get("change-adj") is not None else None)
             if night and night.get("last-traded-price-adj"):
@@ -204,7 +210,7 @@ with row1_right:
             c.metric("日盤高 / 低", f"{near['session-traded-high-adj']:,.0f} / {near['session-traded-low-adj']:,.0f}")
             d.metric("未平倉量", f"{near['open-interest']:,.0f} 口")
             if not fh.empty:
-                f4 = go.Figure(go.Scatter(x=[fmt(x) for x in fh.date], y=fh.settle, mode="lines+markers", name="結算價"))
+                f4 = go.Figure(go.Scatter(x=fh["date"], y=fh["settle"], mode="lines+markers", name="結算價"))
                 f4.update_layout(height=270, margin=dict(t=20, b=20))
                 st.plotly_chart(f4, use_container_width=True)
             st.caption("夜盤漲跌以日盤結算價為基準。時間為新加坡時間，與台北相同。換月後走勢圖只顯示新合約的歷史。")
@@ -306,4 +312,5 @@ with gold_col:
 # 每 10 秒整頁自動重新整理
 if auto_refresh:
     time.sleep(10)
+    st.rerun()
     st.rerun()
